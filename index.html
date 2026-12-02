@@ -17681,6 +17681,9 @@ ctx.refreshOccurrences();
 ctx.settleAutopay();
 ctx.settleDebtAutopay();
 store.save();
+if (ctx.settings().onboarded && window.location.hash.replace(/^#/, '') === '/onboarding') {
+try { history.replaceState(null, '', '#/today'); } catch { window.location.hash = '#/today'; }
+}
 window.addEventListener('hashchange', render);
 onResize(() => {
 for (const node of document.querySelectorAll('.hero__amount, .amountdisplay')) fitToWidth(node);
@@ -17744,7 +17747,7 @@ const ua = String(navigator.userAgent || '');
 return /FBAN|FBAV|Instagram|Line\/|Twitter|LinkedInApp|TikTok|Etsy|Pinterest|Snapchat/i.test(ua);
 }
 (function(){
-start({"target":"demo","channel":"release","buildId":"202610271833","version":"0.1.0","lang":"fr","currency":"EUR","supportEmail":"info@theorganizedclub.com","demoLimit":40,"buyUrl":""});
+start({"target":"demo","channel":"release","buildId":"0305361","version":"0.1.0","lang":"fr","currency":"EUR","supportEmail":"info@theorganizedclub.com","demoLimit":40,"buyUrl":""});
 })();
 })();</script>
 </body>
