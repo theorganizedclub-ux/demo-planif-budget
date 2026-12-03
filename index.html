@@ -5969,6 +5969,42 @@ ZAR: 'Rand sud-africain', BRL: 'Réal brésilien', MXN: 'Peso mexicain', JPY: 'Y
 'quick.go.chips.words': 'raccourcis un geste',
 'quick.go.data.words': 'sauvegarde export restaurer',
 'quick.theme.words': 'thème sombre clair apparence',
+'lp.title': 'Importer depuis le Planner de vie',
+'lp.body': 'Vous avez déjà préparé votre argent dans le Planner de vie TDAH ? Choisissez sa sauvegarde et cochez ce que vous voulez importer, pour ne pas tout retaper. Le fichier du Planner de vie est seulement lu.',
+'lp.button': 'Choisir une sauvegarde du Planner de vie',
+'lp.welcome': 'Vous venez du Planner de vie ? Importez votre argent',
+'lp.pick.title': 'Que voulez-vous importer ?',
+'lp.pick.lede': 'Cochez-en autant que vous voulez.',
+'lp.pick.note': 'Importer une partie de nouveau remplace ce qu’une importation précédente avait apporté. Ce que vous avez ajouté ici vous-même reste.',
+'lp.go': 'Importer',
+'lp.all': 'Tout cocher',
+'lp.none': 'Tout décocher',
+'lp.part.main': 'Chiffre principal',
+'lp.part.mainBody': 'Votre compte courant part de l’argent derrière Reste à dépenser dans le Planner de vie, en date d’aujourd’hui.',
+'lp.part.mainAccounts': 'Pas nécessaire : vos comptes donnent le chiffre.',
+'lp.part.mainNone': 'Indiquez d’abord Reste à dépenser dans le Planner de vie.',
+'lp.part.spends': 'Dépenses',
+'lp.part.bills': 'Factures',
+'lp.part.moneyin': 'Entrées d’argent',
+'lp.part.accounts': 'Comptes et virements',
+'lp.part.envelopes': 'Enveloppes',
+'lp.part.goals': 'Objectifs d’épargne',
+'lp.part.debts': 'Dettes',
+'lp.part.wishes': 'Liste d’envies',
+'lp.part.count': '{n} dans la sauvegarde',
+'lp.done': 'Importé : {what}',
+'lp.err.none': 'Cochez-en au moins un.',
+'lp.err.notOurs': 'Ce n’est pas une sauvegarde du Planner de vie. Dans le Planner de vie, faites une sauvegarde depuis les Réglages, puis choisissez ce fichier.',
+'lp.err.locked': 'Cette sauvegarde est protégée par un mot de passe, et ce navigateur ne peut pas l’ouvrir.',
+'lp.unlock.title': 'Cette sauvegarde a un mot de passe',
+'lp.unlock.body': 'Tapez le mot de passe que vous lui avez donné dans le Planner de vie.',
+'lp.password': 'Mot de passe',
+'lp.password.show': 'Afficher',
+'lp.password.hide': 'Masquer',
+'lp.unlock.go': 'L’ouvrir',
+'lp.unlock.wrong': 'Ce mot de passe ne l’ouvre pas. Vérifiez-le et réessayez.',
+'undo.lp.imported': 'l’importation de {what} depuis le Planner de vie',
+'help.data.lp': 'Les comptes et virements apportent leurs soldes et leur historique, donc le chiffre vient d’eux. Sans les comptes, Chiffre principal met votre compte courant à ce que montre le Planner de vie, et les dépenses et entrées d’argent vont dans votre historique. Les dettes partent de ce que le Planner de vie dit que vous devez aujourd’hui.',
 };
 const DICTIONARIES = { en: EN, fr: FR };
 function makeT(lang = 'en') {
@@ -11640,7 +11676,6 @@ fold,
 }
 function moneyInMonthsPanel(ctx) {
 const months = ctx.moneyInMonths(ctx.viewKey());
-const peak = Math.max(...months.map((m) => m.expectedCents), 1);
 return panel(ctx, { title: ctx.t(ctx.viewKind() === 'period' ? 'moneyin.periods' : 'moneyin.months'), helpKey: 'help.moneyin.months', id: 'moneyin-months' }, [
 el('div', { class: 'stack stack--tight' }, months.map((m) => {
 const said = ctx.t('moneyin.months.row', { arrived: ctx.money(m.arrivedCents), expected: ctx.money(m.expectedCents) });
@@ -11650,7 +11685,7 @@ el('span', { class: m.from <= ctx.today() && ctx.today() <= m.to ? 'incomebar__n
 el('span', { class: 'incomebar__said money', text: said }),
 ]),
 el('span', { class: 'incomebar__track', role: 'img', 'aria-label': `${ctx.windowName(m.key)}: ${said}` }, [
-el('span', { class: 'incomebar__expected', style: { width: `${Math.round((m.expectedCents / peak) * 100)}%` } },
+el('span', { class: 'incomebar__expected', style: { width: '100%' } },
 el('span', { class: 'incomebar__arrived', style: {
 width: `${m.expectedCents > 0 ? Math.round((m.arrivedCents / m.expectedCents) * 100) : 0}%`,
 } })),
@@ -12754,6 +12789,484 @@ const files = [
 return zipStore(files.map((f) => ({ name: f.name, data: enc.encode(f.text) })));
 }
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const LP_PARTS = ['main', 'spends', 'bills', 'moneyin', 'accounts', 'envelopes', 'goals', 'debts', 'wishes'];
+const LP_BACKUP_FORMAT = 'adhd-life-planner-backup';
+const LP_LOCK_FORMAT = 'life-planner-locked';
+const lpArr = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+const lpIsDay = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+const lpDay = (d) => (lpIsDay(d) ? d : null);
+const lpInt = (v) => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Math.round(Number(v)) : null);
+const lpCents = (v) => lpInt(v) || 0;
+const lpText = (v, max) => String(v === null || v === undefined ? '' : v).trim().slice(0, max);
+const lpIsLp = (x) => x && typeof x.id === 'string' && x.id.startsWith('lp-');
+const lpHas = (prefix) => (x) => x && typeof x.id === 'string' && x.id.startsWith(prefix);
+const LPK = {
+acct: (id) => `lp-a-${id}`, start: (id) => `lp-s-${id}`, check: (a, id) => `lp-c-${a}-${id}`,
+spend: (id) => `lp-t-${id}`, bill: (id) => `lp-b-${id}`, billTx: (id, due) => `lp-bt-${id}-${due}`,
+plan: (id) => `lp-in-${id}`, arrived: (id) => `lp-i-${id}`,
+transfer: (id) => `lp-x-${id}`, leg: (id, n) => `lp-xl-${id}-${n}`,
+env: (id) => `lp-e-${id}`, goal: (id) => `lp-g-${id}`, deposit: (id) => `lp-gc-${id}`,
+debt: (id) => `lp-d-${id}`, payment: (id) => `lp-dp-${id}`, payTx: (id) => `lp-dt-${id}`, payLeg: (id) => `lp-dx-${id}`, charge: (id) => `lp-dc-${id}`,
+wish: (id) => `lp-w-${id}`, main: 'lp-main',
+};
+const LP_KIND = { checking: 'everyday', cash: 'cash', savings: 'savings', credit: 'card', investment: 'savings', other: 'savings' };
+const LP_WISH = { waiting: 'waiting', letgo: 'letgo', bought: 'bought', saving: 'saving' };
+const LP_BILL_RULE = {
+monthly: { type: 'monthly' }, weekly: { type: 'weekly' }, fortnightly: { type: 'fortnightly' }, yearly: { type: 'yearly' },
+semimonthly: { type: 'semimonthly' }, bimonthly: { type: 'everyN', everyNMonths: 2 }, quarterly: { type: 'everyN', everyNMonths: 3 },
+semiannual: { type: 'everyN', everyNMonths: 6 }, once: { type: 'once' }, other: { type: 'once' },
+};
+const LP_PAY_RHYTHMS = ['weekly', 'fortnightly', 'semimonthly', 'monthly'];
+const LP_FIRST_RANK = -1;
+const LP_LAST_RANK = 9e15;
+function readLifeBackup(raw) {
+let file;
+try { file = JSON.parse(String(raw)); } catch { return { ok: false, reason: 'notJson' }; }
+if (file && file.format === LP_LOCK_FORMAT) return { ok: false, reason: 'locked' };
+if (!file || file.format !== LP_BACKUP_FORMAT || !file.state || typeof file.state !== 'object') return { ok: false, reason: 'notOurs' };
+return { ok: true, state: file.state, savedAt: typeof file.savedAt === 'string' ? file.savedAt : null };
+}
+const lpMoney = (lp) => (lp && lp.money && typeof lp.money === 'object' ? lp.money : {});
+const lpLeft = (lp) => (lpMoney(lp).left && typeof lpMoney(lp).left === 'object' ? lpMoney(lp).left : {});
+const lpFin = (lp) => (lp && lp.finance && typeof lp.finance === 'object' ? lp.finance : {});
+const lpAccounts = (lp) => lpArr(lpFin(lp).accounts).filter((a) => a.id && lpText(a.name, 60) && !a.closed);
+const lpBills = (lp) => lpArr(lpMoney(lp).bills).filter((b) => b.id && lpText(b.name, 80) && !b.done);
+const lpSpends = (lp) => lpArr(lpLeft(lp).spends).filter((x) => x.id && lpIsDay(x.day) && lpInt(x.cents) !== null && lpInt(x.cents) !== 0);
+function lifeMainCents(lp, today) {
+const l = lpLeft(lp);
+const start = lpInt(l.amountCents);
+if (start === null) return null;
+const since = lpDay(l.asOf);
+let total = start;
+for (const x of lpSpends(lp)) if (!since || x.day >= since) total -= lpCents(x.cents);
+if (since) {
+for (const b of lpArr(lpMoney(lp).bills)) if (lpInt(b.amountCents) !== null) for (const on of Array.isArray(b.paidOn) ? b.paidOn : []) if (lpIsDay(on) && on >= since) total -= lpCents(b.amountCents);
+for (const r of lpArr(lpFin(lp).received)) if (lpIsDay(r.day) && r.day >= since && r.day <= today) total += lpCents(r.cents);
+for (const d of lpArr(lpFin(lp).debts)) for (const p of lpArr(d.payments)) if (p.kind !== 'refund' && lpIsDay(p.day) && p.day >= since && p.day <= today) total -= lpCents(p.cents);
+}
+return total;
+}
+function lifePartsIn(lp, today) {
+const fin = lpFin(lp);
+return {
+main: lifeMainCents(lp, today) === null ? 0 : 1,
+spends: lpSpends(lp).length,
+bills: lpBills(lp).length,
+moneyin: lpArr(fin.incomes).filter((i) => i.id && !i.done).length + lpArr(fin.received).filter((r) => r.id && lpIsDay(r.day)).length,
+accounts: lpAccounts(lp).length,
+envelopes: lpArr(fin.envelopes).filter((e) => e.id).length,
+goals: lpArr(fin.goals).filter((g) => g.id).length,
+debts: lpArr(fin.debts).filter((d) => d.id).length,
+wishes: lpArr(fin.wishes).filter((w) => w.id).length,
+};
+}
+function lpDefaultAccountId(s) {
+const list = [...(s.accounts || [])].sort((a, b) => (a.order || 0) - (b.order || 0));
+const spendable = list.find((a) => !a.kind || a.kind === 'everyday' || a.kind === 'cash');
+return (spendable || list[0] || {}).id || null;
+}
+function lpResequence(s) {
+const all = [];
+for (const list of [s.balanceChecks, s.transactions, s.income, s.transfers]) for (const r of list || []) if (typeof r.lpRank === 'number') all.push(r);
+all.sort((a, b) => (!!b.lpBefore - !!a.lpBefore) || (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.lpRank - b.lpRank) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+all.forEach((r, i) => { r.seq = i - all.length - 1; });
+}
+const lpRankOf = (x, { check = false } = {}) => (Number.isFinite(x && x.at) && x.at > 0 ? x.at : check ? LP_LAST_RANK : 0);
+function lpAddCategories(s, lp) {
+if (!Array.isArray(s.categories)) s.categories = [];
+const haveIds = new Set(s.categories.map((c) => c.id));
+const taken = new Set(s.categories.map((c) => c.slot).filter(Boolean));
+for (const c of lpArr(lpMoney(lp).categories)) {
+const id = lpText(c.id, 40);
+const name = lpText(c.name, 40);
+if (!id || !name || haveIds.has(id)) continue;
+if (s.categories.length >= 60) break;
+const slot = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].find((n) => !taken.has(n)) || 0;
+if (slot) taken.add(slot);
+s.categories.push({ id, name, ...(lpText(c.icon, 16) ? { icon: lpText(c.icon, 16) } : {}), ...(slot ? { slot } : {}) });
+haveIds.add(id);
+}
+}
+function applyLifeParts(s, lp, chosen, { today, payNote = (name) => name } = {}) {
+const want = new Set(chosen);
+if (want.has('accounts')) want.delete('main');
+const fin = lpFin(lp);
+const money = lpMoney(lp);
+for (const k of ['accounts', 'balanceChecks', 'transactions', 'income', 'transfers', 'bills', 'billOccurrences', 'envelopes', 'goals', 'debts', 'wishes', 'categories']) if (!Array.isArray(s[k])) s[k] = [];
+if (!s.meta) s.meta = {};
+if (!Number.isFinite(s.meta.nextSeq)) s.meta.nextSeq = 1;
+const nextSeq = () => { const n = s.meta.nextSeq; s.meta.nextSeq += 1; return n; };
+const ids = (list) => new Set(list.map((x) => x.id));
+const here = (list, lpId) => (typeof lpId === 'string' && lpId.startsWith('bp-') && list.some((x) => x.id === lpId.slice(3)) ? lpId.slice(3) : null);
+if (want.has('spends') || want.has('envelopes') || want.has('bills')) lpAddCategories(s, lp);
+const catIds = ids(s.categories);
+const cat = (id) => (id && catIds.has(id) ? id : null);
+const lpAccts = lpAccounts(lp);
+if (want.has('accounts')) {
+s.accounts = s.accounts.filter((a) => !lpIsLp(a));
+s.balanceChecks = s.balanceChecks.filter((c) => !lpHas('lp-s-')(c) && !lpHas('lp-c-')(c));
+s.transfers = s.transfers.filter((x) => !lpHas('lp-xl-')(x));
+const used = (id) => [s.balanceChecks, s.transactions, s.income, s.transfers, s.bills, s.envelopes].some((list) => list.some((x) => x.accountId === id))
+|| s.debts.some((d) => d.accountId === id);
+if (lpAccts.length) s.accounts = s.accounts.filter((a) => !(a.id === 'main' && !used(a.id)));
+for (const a of lpAccts) {
+if (here(s.accounts, a.id)) continue;
+const kind = LP_KIND[a.kind] || 'everyday';
+const id = LPK.acct(a.id);
+s.accounts.push({ id, name: lpText(a.name, 40), kind, savings: kind === 'savings', order: s.accounts.length });
+const startCents = lpInt(a.startCents) !== null ? lpInt(a.startCents) : lpCents(a.balanceCents);
+const startDay = lpDay(a.startDay) || today;
+s.balanceChecks.push({ id: LPK.start(a.id), accountId: id, amountCents: startCents, start: true, date: startDay, lpRank: LP_FIRST_RANK, seq: 0, confirmedAt: null });
+for (const c of lpArr(a.checks)) {
+if (!c.id || !lpIsDay(c.day) || lpInt(c.cents) === null) continue;
+s.balanceChecks.push({ id: LPK.check(a.id, c.id), accountId: id, amountCents: lpInt(c.cents), date: c.day, lpRank: lpRankOf(c, { check: true }), seq: 0, confirmedAt: null });
+}
+}
+}
+const acctIds = ids(s.accounts);
+const lpAcctIds = new Set(lpAccts.map((a) => a.id));
+const mainCheck = want.has('main') && lifeMainCents(lp, today) !== null;
+const lpBeforeOn = (w) => !!w.outside && String(w.accountId).startsWith('lp-a-');
+const absorbedOn = (w) => !!w.outside && !lpBeforeOn(w)
+&& !(s.balanceChecks.some((c) => c.accountId === w.accountId) || (mainCheck && w.accountId === lpDefaultAccountId(s)));
+const lpDefault = (() => { const open = lpAccts; return ((open.find((a) => a.kind === 'checking') || open[0]) || {}).id || null; })();
+const where = (lpAcctId) => {
+const orig = here(s.accounts, lpAcctId);
+if (orig) return { accountId: orig, outside: true };
+if (lpAcctId && lpAcctIds.has(lpAcctId) && acctIds.has(LPK.acct(lpAcctId))) return { accountId: LPK.acct(lpAcctId), outside: false };
+return { accountId: lpDefaultAccountId(s), outside: true };
+};
+if (want.has('accounts')) {
+for (const x of lpArr(fin.transfers)) {
+const c = lpCents(x.cents);
+if (!x.id || !lpIsDay(x.day) || !(c > 0) || !lpAcctIds.has(x.fromId) || !lpAcctIds.has(x.toId) || x.fromId === x.toId) continue;
+const from = where(x.fromId); const to = where(x.toId);
+if (from.outside || to.outside) continue;
+const leg = (n, accountId, net) => ({ id: LPK.leg(x.id, n), transferId: LPK.transfer(x.id), accountId, netCents: net, date: x.day, lpRank: lpRankOf(x), seq: 0 });
+s.transfers.push(leg(1, from.accountId, -c), leg(2, to.accountId, c));
+}
+}
+if (want.has('spends')) {
+s.transactions = s.transactions.filter((t) => !lpHas('lp-t-')(t));
+const envs = lpArr(fin.envelopes);
+const envCat = (envId) => { const e = envs.find((x) => x.id === envId); return e ? cat(e.mainCatId) || (Array.isArray(e.catIds) ? e.catIds.map(cat).find(Boolean) : null) || null : null; };
+const haveTx = s.transactions;
+for (const x of lpSpends(lp)) {
+if (here(haveTx, x.id)) continue;
+const w = where(x.acctId);
+s.transactions.push({
+id: LPK.spend(x.id), seq: 0, date: x.day, amountCents: lpInt(x.cents), categoryId: cat(x.catId) || envCat(x.envId) || (catIds.has('other') ? 'other' : null),
+note: lpText(x.note, 80), accountId: w.accountId, absorbed: absorbedOn(w), lpBefore: lpBeforeOn(w), linkedBillOccurrenceId: null, createdAt: null, lpRank: lpRankOf(x),
+});
+}
+}
+if (want.has('bills')) {
+const gone = ids(s.bills.filter(lpIsLp));
+s.bills = s.bills.filter((b) => !lpIsLp(b));
+s.billOccurrences = s.billOccurrences.filter((o) => !gone.has(o.billId) && !String(o.billId || '').startsWith('lp-'));
+s.transactions = s.transactions.filter((t) => !lpHas('lp-bt-')(t));
+for (const b of lpBills(lp)) {
+if (b.source === 'budget' && b.sourceId && s.bills.some((x) => x.id === b.sourceId)) continue;
+if (here(s.bills, b.id)) continue;
+const id = LPK.bill(b.id);
+const rule = LP_BILL_RULE[b.every] || LP_BILL_RULE.monthly;
+const next = lpDay(b.nextDue);
+const paid = (Array.isArray(b.paid) ? b.paid : []).map((due, i) => ({ due, on: Array.isArray(b.paidOn) && lpIsDay(b.paidOn[i]) ? b.paidOn[i] : due })).filter((p) => lpIsDay(p.due));
+const firstDue = next || (paid.length ? paid.map((p) => p.due).sort()[paid.length - 1] : null);
+if (!firstDue) continue;
+const amount = Math.max(0, lpCents(b.amountCents));
+const recurrence = { ...rule };
+if (rule.type === 'semimonthly') {
+const d = Number(firstDue.slice(8, 10));
+recurrence.semimonthlyDays = (d <= 15 ? [d, Math.min(31, d + 15)] : [Math.max(1, d - 15), d]).sort((p, q) => p - q);
+}
+const once = rule.type === 'once';
+const w = where(b.acctId || lpDefault);
+s.bills.push({
+id, name: lpText(b.name, 80), amountCents: amount, firstDue, recurrence,
+endsOn: once ? null : lpDay(b.endsOn), subscription: !!b.subscription, autopay: !!b.autopay,
+accountId: w.outside ? null : w.accountId, setAside: !once && !!b.setAside, categoryId: cat(b.catId), createdSeq: nextSeq(),
+});
+for (const p of paid) {
+const occ = `${id}:${p.due}`;
+if (s.billOccurrences.some((o) => o.id === occ)) continue;
+s.billOccurrences.push({ id: occ, billId: id, due: p.due, amountCents: amount, paid: true, paidDate: p.on, skipped: false, absorbed: false, fromSetAside: false });
+if (!amount) continue;
+s.transactions.push({
+id: LPK.billTx(b.id, p.due), seq: 0, date: p.on, amountCents: amount, categoryId: cat(b.catId), note: '',
+accountId: w.accountId, absorbed: absorbedOn(w), lpBefore: lpBeforeOn(w), linkedBillOccurrenceId: occ, createdAt: null, lpRank: 0,
+});
+}
+if (next && next < today && !s.billOccurrences.some((o) => o.id === `${id}:${next}`)) {
+s.billOccurrences.push({ id: `${id}:${next}`, billId: id, due: next, amountCents: amount, paid: false, paidDate: null, skipped: false, absorbed: false, fromSetAside: false,
+...((Array.isArray(b.autoDeclined) ? b.autoDeclined : []).includes(next) ? { autopayDeclined: true } : {}) });
+}
+}
+}
+if (want.has('moneyin')) {
+s.income = s.income.filter((i) => !lpIsLp(i));
+const pay = s.settings && s.settings.pay;
+let regularTaken = s.income.some((i) => i.isRegularPay && i.rule && i.rule.type && i.rule.type !== 'once');
+const plans = lpArr(fin.incomes).filter((i) => i.id && !i.done);
+plans.sort((a, b) => (!!b.regular - !!a.regular));
+for (const i of plans) {
+if (here(s.income, i.id)) continue;
+const w = where(i.acctId);
+const accountId = w.outside ? lpDefaultAccountId(s) : w.accountId;
+const anchor = lpDay(i.nextOn) || today;
+const label = lpText(i.name, 80);
+const amountCents = Math.max(0, lpCents(i.amountCents));
+const base = { id: LPK.plan(i.id), label, amountCents, accountId, confirmed: false, absorbed: false, seq: nextSeq() };
+const rule = LP_BILL_RULE[i.every] || LP_BILL_RULE.fortnightly;
+if (rule.type === 'once') { s.income.push({ ...base, date: anchor, rule: null, fromPlanId: null }); continue; }
+if (i.regular && LP_PAY_RHYTHMS.includes(i.every) && !regularTaken && pay) {
+regularTaken = true;
+Object.assign(pay, { anchor, rhythm: i.every, ...(i.every === 'semimonthly' ? { semimonthlyDays: lpSemiDays(anchor) } : {}) });
+s.income.push({ ...base, since: today, date: anchor, rule: { type: 'payday', anchor }, isRegularPay: true });
+continue;
+}
+const r = { ...rule, anchor };
+if (rule.type === 'semimonthly') r.days = lpSemiDays(anchor);
+s.income.push({ ...base, since: today, date: anchor, rule: r, isRegularPay: false });
+}
+const planIds = ids(s.income);
+for (const r of lpArr(fin.received)) {
+if (!r.id || !lpIsDay(r.day) || here(s.income, r.id)) continue;
+const w = where(r.acctId);
+const fromPlanId = r.incomeId && planIds.has(LPK.plan(r.incomeId)) ? LPK.plan(r.incomeId) : null;
+s.income.push({
+id: LPK.arrived(r.id), seq: 0, date: r.day, amountCents: Math.max(0, lpCents(r.cents)), label: lpText(r.note, 80), confirmed: true,
+accountId: w.accountId, absorbed: absorbedOn(w), lpBefore: lpBeforeOn(w), fromPlanId, ...(fromPlanId && lpIsDay(r.due) && r.due !== r.day ? { planDate: r.due } : {}), lpRank: lpRankOf(r),
+});
+}
+}
+if (want.has('envelopes')) {
+s.envelopes = s.envelopes.filter((e) => !lpIsLp(e));
+for (const e of lpArr(fin.envelopes)) {
+if (!e.id || here(s.envelopes, e.id)) continue;
+const cats = [...new Set((Array.isArray(e.catIds) ? e.catIds : []).map(cat).filter(Boolean))];
+const main = cat(e.mainCatId);
+if (main && !cats.includes(main)) cats.unshift(main);
+for (const other of s.envelopes) {
+const left = (Array.isArray(other.categoryIds) ? other.categoryIds : (other.categoryId ? [other.categoryId] : [])).filter((c) => !cats.includes(c));
+other.categoryIds = left; other.categoryId = left[0] || null;
+}
+const w = where(e.acctId);
+s.envelopes.push({
+id: LPK.env(e.id), name: lpText(e.name, 40), kind: e.kind === 'aside' ? 'setaside' : 'everyday', capCents: lpInt(e.monthlyCents),
+accountId: w.outside ? lpDefaultAccountId(s) : w.accountId, categoryIds: cats, categoryId: cats[0] || null, linkGoalId: null, linkBillId: null, period: 'month', createdOn: today,
+});
+}
+}
+if (want.has('goals')) {
+s.goals = s.goals.filter((g) => !lpIsLp(g));
+for (const g of lpArr(fin.goals)) {
+if (!g.id || here(s.goals, g.id)) continue;
+const startCents = Math.max(0, lpCents(g.startCents));
+const deposits = lpArr(g.deposits).filter((x) => x.id && lpIsDay(x.day) && lpInt(x.cents));
+s.goals.push({
+id: LPK.goal(g.id), name: lpText(g.name, 80), icon: lpText(g.icon, 16), priceCents: lpInt(g.priceCents) || 0, byDate: lpDay(g.by), keptOut: !!g.keepOut,
+startCents, startDate: startCents ? (deposits.map((x) => x.day).sort()[0] || today) : null,
+contributions: deposits.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0)).map((x) => ({ id: LPK.deposit(x.id), date: x.day, amountCents: lpInt(x.cents), seq: nextSeq() })),
+});
+}
+}
+if (want.has('debts')) {
+s.debts = s.debts.filter((d) => !lpIsLp(d));
+s.transactions = s.transactions.filter((t) => !lpHas('lp-dt-')(t));
+s.transfers = s.transfers.filter((x) => !lpHas('lp-dx-')(x));
+const debts = lpArr(fin.debts).filter((d) => d.id && !here(s.debts, d.id));
+debts.forEach((d, n) => {
+const id = LPK.debt(d.id);
+const card = d.cardAcctId && d.linkV === 2 ? where(d.cardAcctId) : null;
+const cardId = card && !card.outside ? card.accountId : null;
+const lastInterest = lpIsDay(d.interestNext) ? addMonths(d.interestNext, -1, Number(d.interestNext.slice(8, 10))) : null;
+const anchorDate = lastInterest && lastInterest <= today ? lastInterest : today;
+const payments = lpArr(d.payments).filter((p) => p.id && lpIsDay(p.day) && lpCents(p.cents) > 0 && p.kind !== 'refund');
+const percent = d.minType === 'percent';
+s.debts.push({
+id, name: lpText(d.name, 60), anchorCents: Math.max(0, lpCents(d.balanceCents)), anchorDate, anchorSeq: -1,
+aprBps: Math.max(0, Math.round((Number(d.ratePct) || 0) * 100)), minType: percent ? 'percent' : 'fixed',
+minCents: lpInt(d.minCents) || 0, minPctBps: percent ? Math.round((Number(d.minPct) || 0) * 100) : null, minFloorCents: percent ? (lpInt(d.minFloorCents) || 0) : null,
+frequency: ['monthly', 'fortnightly', 'weekly'].includes(d.every) ? d.every : 'monthly',
+nextDue: lpDay(d.nextDue), firstDue: lpDay(d.nextDue), card: !!d.card || !!cardId, accountId: cardId, holdMode: ['due', 'spread', 'now'].includes(d.hold) ? d.hold : 'due',
+autopay: !!d.autopay, order: s.debts.length + n,
+payments: payments.map((p) => ({ id: LPK.payment(p.id), date: p.day, amountCents: lpCents(p.cents), seq: -2, extra: !lpIsDay(p.due), minimumFor: lpDay(p.due) })),
+charges: lpArr(d.charges).filter((c) => c.id && lpIsDay(c.day) && lpCents(c.cents) > 0 && !c.kind).map((c) => ({ id: LPK.charge(c.id), date: c.day, amountCents: lpCents(c.cents), note: lpText(c.note, 80), seq: -2 })),
+});
+for (const p of payments) {
+const from = p.acctId ? where(p.acctId) : { accountId: lpDefaultAccountId(s), outside: true };
+s.transactions.push({
+id: LPK.payTx(p.id), seq: 0, date: p.day, amountCents: lpCents(p.cents), categoryId: null, note: payNote(lpText(d.name, 60)),
+accountId: from.accountId, absorbed: absorbedOn(from), lpBefore: lpBeforeOn(from), linkedBillOccurrenceId: null, linkedDebtPaymentId: LPK.payment(p.id), debtMinimum: lpIsDay(p.due),
+createdAt: null, lpRank: lpRankOf(p),
+});
+if (cardId && p.acctId !== d.cardAcctId) {
+s.transfers.push({ id: LPK.payLeg(p.id), transferId: null, fromAccountId: from.outside ? null : from.accountId, accountId: cardId, netCents: lpCents(p.cents), date: p.day, debtPaymentId: LPK.payment(p.id), debtId: id, lpRank: lpRankOf(p), seq: 0 });
+}
+}
+});
+}
+if (want.has('wishes')) {
+s.wishes = s.wishes.filter((w) => !lpIsLp(w));
+for (const w of lpArr(fin.wishes)) {
+if (!w.id || here(s.wishes, w.id)) continue;
+const n = lpInt(w.waitDays);
+const days = n >= 1 && n <= 365 ? n : 7;
+const added = lpDay(w.added) || today;
+const status = LP_WISH[w.status] || 'waiting';
+s.wishes.push({
+id: LPK.wish(w.id), name: lpText(w.name, 80), priceCents: lpInt(w.priceCents) || 0, why: lpText(w.why, 200), link: lpText(w.link, 400), days,
+addedOn: added, remindOn: addDays(added, days), status, decidedOn: status === 'waiting' ? null : (lpDay(w.decided) || today), seq: nextSeq(),
+});
+}
+}
+lpResequence(s);
+if (want.has('main')) {
+const now = lifeMainCents(lp, today);
+s.balanceChecks = s.balanceChecks.filter((c) => c.id !== LPK.main);
+if (now !== null) s.balanceChecks.push({ id: LPK.main, accountId: lpDefaultAccountId(s), amountCents: now, seq: nextSeq(), date: today, confirmedAt: null });
+}
+if (s.settings && money.currency) {
+if (money.currency === 'OWN') {
+s.settings.currency = 'OWN';
+s.settings.ownCurrency = { ...(s.settings.ownCurrency || {}), symbol: lpText(money.ownSymbol, 6) || (s.settings.ownCurrency || {}).symbol || '$', suffix: !!money.ownSuffix };
+} else if (CURRENCIES[money.currency]) s.settings.currency = money.currency;
+}
+return LP_PARTS.filter((p) => want.has(p));
+}
+function lpSemiDays(anchor) {
+const d = Number(anchor.slice(8, 10));
+return (d <= 15 ? [d, Math.min(31, d + 15)] : [Math.max(1, d - 15), d]).sort((p, q) => p - q);
+}
+const fromB64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+const canUnlock = () => !!(globalThis.crypto && globalThis.crypto.subtle);
+async function unlockLifeBackup(raw, password) {
+try {
+const p = JSON.parse(raw);
+const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: fromB64(p.salt), iterations: Number(p.rounds) || 250000, hash: 'SHA-256' },
+base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(p.iv) }, key, fromB64(p.data));
+return new TextDecoder().decode(plain);
+} catch {
+return null;
+}
+}
+function lifeImportButton(ctx, { id = 'lp-import', className = 'btn btn--plain', label, after } = {}) {
+const input = el('input', {
+type: 'file', accept: '.json,application/json,text/plain', class: 'sr', id: `${id}-file`,
+onchange: (event) => {
+const file = event.target.files && event.target.files[0];
+if (!file) return;
+const reader = new FileReader();
+reader.onload = () => { event.target.value = ''; openLifeFile(ctx, String(reader.result || ''), { after }); };
+reader.readAsText(file);
+},
+});
+const button = el('button', { class: className, type: 'button', id, text: label || ctx.t('lp.button'), onclick: () => input.click() });
+return [button, input];
+}
+function openLifeFile(ctx, raw, { after } = {}) {
+const read = readLifeBackup(raw);
+if (read.ok) { openLifePicker(ctx, read.state, { after }); return; }
+if (read.reason === 'locked' && canUnlock()) { openLifeUnlock(ctx, raw, { after }); return; }
+ctx.toast(ctx.t(read.reason === 'locked' ? 'lp.err.locked' : 'lp.err.notOurs'));
+}
+function openLifeUnlock(ctx, raw, { after }) {
+const input = el('input', { class: 'input', type: 'password', id: 'lp-password', autocomplete: 'off', 'aria-label': ctx.t('lp.password') });
+const show = el('button', {
+class: 'btn btn--text btn--small', type: 'button', id: 'lp-password-show', text: ctx.t('lp.password.show'),
+onclick: () => { const hidden = input.type === 'password'; input.type = hidden ? 'text' : 'password'; show.textContent = ctx.t(hidden ? 'lp.password.hide' : 'lp.password.show'); },
+});
+const errors = el('p', { class: 'small', role: 'alert', id: 'lp-password-error' });
+openSheet(ctx, {
+title: ctx.t('lp.unlock.title'),
+build: (api) => [
+el('p', { class: 'prose', text: ctx.t('lp.unlock.body') }),
+el('div', { class: 'field' }, [el('label', { class: 'field__label', for: 'lp-password', text: ctx.t('lp.password') }), input, show]),
+errors,
+el('button', {
+class: 'btn btn--primary btn--block', type: 'button', id: 'lp-unlock', text: ctx.t('lp.unlock.go'),
+onclick: async () => {
+if (!input.value) { input.focus(); return; }
+const plain = await unlockLifeBackup(raw, input.value);
+const read = plain ? readLifeBackup(plain) : null;
+if (!read || !read.ok) { errors.textContent = ctx.t('lp.unlock.wrong'); input.focus(); return; }
+api.close();
+openLifePicker(ctx, read.state, { after });
+},
+}),
+],
+});
+setTimeout(() => input.focus(), 0);
+}
+function openLifePicker(ctx, lp, { after } = {}) {
+const today = ctx.today();
+const counts = lifePartsIn(lp, today);
+const rows = LP_PARTS.map((p) => {
+const n = counts[p];
+let on = n > 0;
+const box = el('span', { class: 'checkrow__box', 'aria-hidden': 'true' }, on ? tickIcon() : null);
+const body = el('span', { class: 'switchrow__body' });
+const row = el('button', {
+class: 'checkrow', type: 'button', role: 'checkbox', id: `lp-part-${p}`, 'aria-checked': String(on), disabled: !n,
+onclick: () => { item.set(!item.on); paint(); },
+}, [box, el('span', { class: 'switchrow__text' }, [el('span', { text: ctx.t(`lp.part.${p}`) }), body])]);
+const item = {
+p, row, body, usable: n > 0,
+get on() { return on; },
+set(value) { on = !!value && n > 0; row.setAttribute('aria-checked', String(on)); box.replaceChildren(...(on ? [tickIcon()] : [])); },
+describe() {
+if (p !== 'main') { body.textContent = ctx.t('lp.part.count', { n }); return; }
+body.textContent = ctx.t(!n ? 'lp.part.mainNone' : accountsOn() ? 'lp.part.mainAccounts' : 'lp.part.mainBody');
+},
+};
+return item;
+});
+const byPart = Object.fromEntries(rows.map((r) => [r.p, r]));
+const accountsOn = () => byPart.accounts.on;
+if (byPart.accounts.on) byPart.main.set(false);
+const usable = () => rows.filter((r) => r.usable && !(r.p === 'main' && accountsOn()));
+const all = el('button', { class: 'btn btn--outline btn--small', type: 'button', id: 'lp-all' });
+const errors = el('p', { class: 'small', role: 'alert', id: 'lp-pick-error' });
+function paint() {
+if (accountsOn()) byPart.main.set(false);
+byPart.main.row.disabled = !counts.main || accountsOn();
+rows.forEach((r) => r.describe());
+all.textContent = ctx.t(usable().every((r) => r.on) ? 'lp.none' : 'lp.all');
+}
+all.addEventListener('click', () => { const on = !usable().every((r) => r.on); usable().forEach((r) => r.set(on)); paint(); });
+paint();
+openSheet(ctx, {
+title: ctx.t('lp.pick.title'),
+tall: true,
+build: (api) => [
+el('p', { class: 'prose', text: ctx.t('lp.pick.lede') }),
+el('div', {}, all),
+el('div', {}, rows.map((r) => r.row)),
+el('p', { class: 'small quiet prose', text: ctx.t('lp.pick.note') }),
+errors,
+el('button', {
+class: 'btn btn--primary btn--block', type: 'button', id: 'lp-go', text: ctx.t('lp.go'),
+onclick: () => {
+const chosen = rows.filter((r) => r.on).map((r) => r.p);
+if (!chosen.length) { errors.textContent = ctx.t('lp.err.none'); all.focus(); return; }
+let brought = [];
+ctx.store.commit('undo.lp.imported', (s) => {
+brought = applyLifeParts(s, lp, chosen, { today, payNote: (name) => ctx.t('debt.pay.note', { name }) });
+ctx.refreshOccurrences(s);
+}, { params: { what: chosen.map((p) => ctx.t(`lp.part.${p}`).toLowerCase()).join(', ') } });
+ctx.settleAutopay();
+ctx.settleDebtAutopay();
+api.close();
+ctx.toast(ctx.t('lp.done', { what: brought.map((p) => ctx.t(`lp.part.${p}`).toLowerCase()).join(', ') }), { undoId: ctx.store.lastUndoId });
+if (after) after(brought); else ctx.render();
+},
+}),
+],
+});
+}
 function topDaysPanel(ctx, key, openDay) {
 const top = ctx.topSpendingDays(key, 3);
 return panel(ctx, {
@@ -14646,6 +15159,7 @@ function dataScreen(ctx) {
   const csvHelp = helpButton(ctx, 'help.data.csv', { label: ctx.t('data.csv') });
   const recentHelp = helpButton(ctx, 'help.data.recent', { label: ctx.t('data.recent') });
   const eraseHelp = helpButton(ctx, 'help.data.erase', { label: ctx.t('data.erase') });
+  const lpHelp = helpButton(ctx, 'help.data.lp', { label: ctx.t('lp.title') });
   const state = ctx.state();
   const fileInput = el('input', {
     type: 'file', accept: '.json,application/json', class: 'sr',
@@ -14693,6 +15207,14 @@ function dataScreen(ctx) {
         }),
         demo ? null : fileInput,
       ]),
+    ]),
+    // Bring money in from the ADHD Life Planner (2026-12-03). Not in the demo,
+    // which keeps the example household only.
+    demo ? null : el('section', { class: 'stack stack--tight' }, [
+      el('div', { class: 'helphead' }, [el('h2', { class: 'sectiontitle', text: ctx.t('lp.title') }), lpHelp.button]),
+      lpHelp.panel,
+      el('p', { class: 'prose', text: ctx.t('lp.body') }),
+      el('div', { class: 'btnrow' }, lifeImportButton(ctx, { id: 'lp-import', className: 'btn btn--outline' })),
     ]),
     el('section', { class: 'stack stack--tight' }, [
       el('div', { class: 'helphead' }, [el('h2', { class: 'sectiontitle', text: ctx.t('data.csv') }), csvHelp.button]),
@@ -14815,6 +15337,12 @@ function onboardingScreen(ctx, { createAmountEntry, fresh = true }) {
           class: 'btn btn--text btn--block', type: 'button', id: 'ob-restore',
           text: ctx.t('ob.welcome.restore'), onclick: () => openPasteRestore(ctx),
         }),
+        // Money already set up in the ADHD Life Planner (2026-12-03): bring it
+        // in, then straight to Today.
+        ...(ctx.build.target === 'demo' ? [] : lifeImportButton(ctx, {
+          id: 'ob-lp', className: 'btn btn--text btn--block', label: ctx.t('lp.welcome'),
+          after: () => { ctx.setSetting({ onboarded: true }, { undoable: false }); ctx.go('/today'); },
+        })),
       ]);
     } else if (obState.step === 'setup') {
       // Everything here already has a sensible answer, so this screen can be
@@ -17747,7 +18275,7 @@ const ua = String(navigator.userAgent || '');
 return /FBAN|FBAV|Instagram|Line\/|Twitter|LinkedInApp|TikTok|Etsy|Pinterest|Snapchat/i.test(ua);
 }
 (function(){
-start({"target":"demo","channel":"release","buildId":"0305361","version":"0.1.0","lang":"fr","currency":"EUR","supportEmail":"info@theorganizedclub.com","demoLimit":40,"buyUrl":""});
+start({"target":"demo","channel":"release","buildId":"63bb275","version":"0.1.0","lang":"fr","currency":"EUR","supportEmail":"info@theorganizedclub.com","demoLimit":40,"buyUrl":""});
 })();
 })();</script>
 </body>
